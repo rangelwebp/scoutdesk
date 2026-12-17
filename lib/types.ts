@@ -1,0 +1,14 @@
+export type Country = { alpha2?: string; alpha3?: string; name?: string; slug?: string };
+export type League = { id: string; name: string; country: string; countryCode: string; level: number | null; logo?: string; parent?: string; sofascoreId?: string; createdAt: string };
+export type Season = { id: string; leagueId: string; name: string; sofascoreId?: string; createdAt: string };
+export type Club = { id: string; name: string; shortName?: string; slug?: string; country?: Country; teamColors?: { primary?: string; secondary?: string }; sofascoreId?: string; leagueIds: string[]; seasonIds: string[]; manual?: boolean };
+export type Player = { id: string; name: string; shortName?: string; slug?: string; country?: Country; position?: string; dateOfBirth?: string; ageOverride?: number | null; sofascoreId?: string; notes?: string; manual?: boolean; updatedAt?: string };
+export type PlayerAppearance = { playerId: string; teamId: string; side: "home" | "away"; position?: string; starter: boolean; shirtNumber?: string | number; stats: Record<string, unknown>; country?: Country; dateOfBirthTimestamp?: number; raw?: unknown };
+export type MatchEvent = { id: string; time?: number; addedTime?: number; incidentType?: string; incidentClass?: string; text?: string; isHome?: boolean; player?: { id?: number | string; name?: string }; playerIn?: { id?: number | string; name?: string }; playerOut?: { id?: number | string; name?: string }; raw?: unknown };
+export type TeamStatLine = { teamId: string; side: "home" | "away"; period: string; stats: Record<string, number | string | null> };
+export type Match = { id: string; leagueId: string; seasonId: string; round: number | null; customLabels: string[]; date?: string; homeTeamId: string; awayTeamId: string; homeScore?: number; awayScore?: number; status?: string; tournamentName?: string; stageName?: string; groupName?: string; players: PlayerAppearance[]; incidents: MatchEvent[]; teamStats: TeamStatLine[]; rawEvent: unknown; rawDetails?: unknown };
+export type MatchSet = { id: string; leagueId: string; seasonId: string; name: string; matchIds: string[]; createdAt: string };
+export type SavedSelection = { id: string; name: string; filters: Record<string, unknown>; createdAt: string };
+export type ImportLog = { id: string; filename: string; importedAt: string; leagueId?: string; seasonId?: string; round?: number | null; matchesAdded: number; matchesUpdated: number; playersAdded: number; errors: string[] };
+export type ScoutState = { version: 1; leagues: League[]; seasons: Season[]; clubs: Club[]; players: Player[]; matches: Match[]; matchSets: MatchSet[]; savedSelections: SavedSelection[]; importLogs: ImportLog[]; rawImports: { id: string; filename: string; importedAt: string; data: unknown }[] };
+export const emptyState = (): ScoutState => ({ version: 1, leagues: [], seasons: [], clubs: [], players: [], matches: [], matchSets: [], savedSelections: [], importLogs: [], rawImports: [] });
