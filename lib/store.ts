@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/browser";
-import { getRawImports, getWorkspaceState, putWorkspaceState } from "@/app/actions/workspace";
+import { finalizeGzipUpload, getRawImports, getWorkspaceState, listRawImportIds, putGzipChunk, putRawImportsGzip, putWorkspaceStateGzip } from "@/app/actions/workspace";
 import { emptyState, type ScoutState } from "./types";
 
 const DB_NAME = "rangel-football-scout";
@@ -92,6 +92,43 @@ function stripRawForCloud(state: ScoutState): ScoutState {
   };
 }
 
+const DIRECT_LIMIT = 3_500_000;
+const CHUNK_SIZE = 2_000_000;
+let knownRawIds: Set<string> | null = null;
+
+function toBase64(bytes: Uint8Array) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x4000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x4000));
+  }
+  return btoa(binary);
+}
+
+async function compressJson(value: unknown): Promise<{ gzip?: string; json?: string }> {
+  const text = JSON.stringify(value);
+  if (typeof CompressionStream === "undefined") return { json: text };
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  return { gzip: toBase64(bytes) };
+}
+
+async function uploadPayload(payload: { gzip?: string; json?: string }, target: "state" | "raw") {
+  const encoded = payload.gzip || payload.json || "";
+  const encoding = payload.gzip ? "gzip" : "json";
+  if (encoded.length <= DIRECT_LIMIT) {
+    if (target === "state") await putWorkspaceStateGzip(payload);
+    else await putRawImportsGzip(payload);
+    return;
+  }
+
+  const uploadId = crypto.randomUUID();
+  const total = Math.ceil(encoded.length / CHUNK_SIZE);
+  for (let i = 0; i < total; i++) {
+    await putGzipChunk(uploadId, i, total, encoded.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE));
+  }
+  await finalizeGzipUpload(uploadId, target, total, encoding);
+}
+
 let saveChain: Promise<void> = Promise.resolve();
 
 export function saveState(state: ScoutState): Promise<void> {
@@ -102,8 +139,16 @@ export function saveState(state: ScoutState): Promise<void> {
 }
 
 async function persistState(state: ScoutState) {
-  const rawImports = state.rawImports.length ? state.rawImports : undefined;
-  await putWorkspaceState(stripRawForCloud(state), rawImports);
+  if (!(await getCurrentUserProfile())) throw new Error("Sessão expirada. Entre novamente para salvar.");
+  await uploadPayload(await compressJson(stripRawForCloud(state)), "state");
+
+  const rawImports = state.rawImports;
+  if (!rawImports.length) return;
+  if (knownRawIds === null) knownRawIds = new Set(await listRawImportIds());
+  const pending = rawImports.filter(raw => !knownRawIds!.has(raw.id));
+  if (!pending.length) return;
+  await uploadPayload(await compressJson(pending), "raw");
+  pending.forEach(raw => knownRawIds!.add(raw.id));
 }
 
 export async function loadRawImports() {
