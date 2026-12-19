@@ -43,3 +43,8 @@
 @media(max-width:760px){.admin-form{grid-template-columns:1fr}.login-card{padding:20px}}
 
 .player-name-button small.shirt-number{display:inline;margin-top:0;margin-left:4px;color:#7f8a84;font-size:10px;font-weight:600;letter-spacing:.2px}
+
+.player-recent-ratings{margin-top:14px;padding-top:14px;border-top:1px solid #2a3138}.recent-ratings-row{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;align-items:center;margin:10px 0 6px;min-height:34px}.recent-ratings-row .rating-pill{width:100%;min-width:0;padding-left:0;padding-right:0;text-align:center}.rating-pill-button{cursor:pointer;border:0;transition:transform .12s ease,filter .12s ease}.rating-pill-button:hover{transform:translateY(-1px);filter:brightness(1.08)}.rating-pill-button:focus-visible{outline:2px solid #7dd3fc;outline-offset:2px}
+
+.region-toggle-group{display:flex;gap:8px;flex-wrap:wrap}.region-toggle{background:#1a1f24;border:1px solid #3a434c;color:#c7d0d9;padding:8px 12px;border-radius:999px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;transition:all .12s ease}.region-toggle:hover{border-color:#6b7a88;color:#fff}.region-toggle.active{background:#1f6f4a;border-color:#34a56d;color:#fff;box-shadow:0 0 0 1px #34a56d33}.region-toggle:focus-visible{outline:2px solid #7dd3fc;outline-offset:2px}
+@media(max-width:520px){.recent-ratings-row{grid-template-columns:repeat(6,minmax(0,1fr));}}
