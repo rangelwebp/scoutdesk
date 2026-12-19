@@ -92,8 +92,9 @@ function stripRawForCloud(state: ScoutState): ScoutState {
   };
 }
 
-const DIRECT_LIMIT = 3_500_000;
-const CHUNK_SIZE = 2_000_000;
+// Mantém cada request bem abaixo do limite prático de body de Server Actions/plataformas.
+const DIRECT_LIMIT = 900_000;
+const CHUNK_SIZE = 900_000;
 let knownRawIds: Set<string> | null = null;
 
 function toBase64(bytes: Uint8Array) {
@@ -112,21 +113,29 @@ async function compressJson(value: unknown): Promise<{ gzip?: string; json?: str
   return { gzip: toBase64(bytes) };
 }
 
+function assertOk(result: unknown) {
+  if (result && typeof result === "object" && "ok" in result && (result as any).ok === false) {
+    throw new Error((result as any).error || "Falha ao salvar.");
+  }
+}
+
 async function uploadPayload(payload: { gzip?: string; json?: string }, target: "state" | "raw") {
   const encoded = payload.gzip || payload.json || "";
   const encoding = payload.gzip ? "gzip" : "json";
   if (encoded.length <= DIRECT_LIMIT) {
-    if (target === "state") await putWorkspaceStateGzip(payload);
-    else await putRawImportsGzip(payload);
+    const result = target === "state" ? await putWorkspaceStateGzip(payload) : await putRawImportsGzip(payload);
+    assertOk(result);
     return;
   }
 
   const uploadId = crypto.randomUUID();
   const total = Math.ceil(encoded.length / CHUNK_SIZE);
   for (let i = 0; i < total; i++) {
-    await putGzipChunk(uploadId, i, total, encoded.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE));
+    const result = await putGzipChunk(uploadId, i, total, encoded.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE));
+    assertOk(result);
   }
-  await finalizeGzipUpload(uploadId, target, total, encoding);
+  const final = await finalizeGzipUpload(uploadId, target, total, encoding);
+  assertOk(final);
 }
 
 let saveChain: Promise<void> = Promise.resolve();
@@ -147,8 +156,10 @@ async function persistState(state: ScoutState) {
   if (knownRawIds === null) knownRawIds = new Set(await listRawImportIds());
   const pending = rawImports.filter(raw => !knownRawIds!.has(raw.id));
   if (!pending.length) return;
-  await uploadPayload(await compressJson(pending), "raw");
-  pending.forEach(raw => knownRawIds!.add(raw.id));
+  for (const raw of pending) {
+    await uploadPayload(await compressJson([raw]), "raw");
+    knownRawIds!.add(raw.id);
+  }
 }
 
 export async function loadRawImports() {

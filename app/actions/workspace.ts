@@ -94,10 +94,11 @@ async function storeRawImports(userId: string, rawImports: RawImport[]) {
   } catch {
     previousManifest = [];
   }
-  const known = new Set((Array.isArray(previousManifest) ? previousManifest : []).map((m) => m.id));
+  const previousList = Array.isArray(previousManifest) ? previousManifest : [];
+  const known = new Set(previousList.map((m) => m.id));
+  const byId = new Map(previousList.map((m) => [m.id, m]));
 
-  const manifest: Omit<RawImport, "data">[] = [];
-  let changed = !Array.isArray(previousManifest) || previousManifest.length !== rawImports.length;
+  let changed = false;
   for (const raw of rawImports) {
     if (!raw?.id) continue;
     if (!known.has(raw.id)) {
@@ -109,10 +110,11 @@ async function storeRawImports(userId: string, rawImports: RawImport[]) {
       if (res.error) throw new Error(`Falha ao salvar arquivo original ${raw.filename}: ${res.error.message}`);
       changed = true;
     }
-    manifest.push({ id: raw.id, filename: raw.filename, importedAt: raw.importedAt });
+    byId.set(raw.id, { id: raw.id, filename: raw.filename, importedAt: raw.importedAt });
   }
 
-  if (!changed) return;
+  const manifest = Array.from(byId.values());
+  if (!changed && manifest.length === previousList.length) return;
 
   const manifestUpload = await admin.storage.from(BUCKET).upload(rawManifestPath(userId), JSON.stringify(manifest), {
     upsert: true,
@@ -198,73 +200,89 @@ export async function getRawImports(): Promise<RawImport[]> {
 }
 
 export async function putWorkspaceStateGzip(payload: GzipPayload) {
-  const state = decodePayload(payload);
-  if (!isValidState(state)) throw new Error("Estado inválido.");
-  const userId = await currentUserId();
-  await ensureBucket();
-  await writeState(userId, state);
-  return { ok: true as const };
+  try {
+    const state = decodePayload(payload);
+    if (!isValidState(state)) return { ok: false as const, error: "Estado inválido." };
+    const userId = await currentUserId();
+    await ensureBucket();
+    await writeState(userId, state);
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: normalizeError(e) || "Falha ao salvar estado." };
+  }
 }
 
 export async function putRawImportsGzip(payload: GzipPayload) {
-  const rawImports = decodePayload(payload);
-  if (!Array.isArray(rawImports)) throw new Error("Lista de arquivos inválida.");
-  const userId = await currentUserId();
-  await ensureBucket();
-  await storeRawImports(userId, rawImports as RawImport[]);
-  return { ok: true as const };
+  try {
+    const rawImports = decodePayload(payload);
+    if (!Array.isArray(rawImports)) return { ok: false as const, error: "Lista de arquivos inválida." };
+    const userId = await currentUserId();
+    await ensureBucket();
+    await storeRawImports(userId, rawImports as RawImport[]);
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: normalizeError(e) || "Falha ao salvar arquivos originais." };
+  }
 }
 
 export async function putGzipChunk(uploadId: string, index: number, total: number, chunk: string) {
-  assertUploadId(uploadId);
-  if (!Number.isInteger(index) || !Number.isInteger(total) || index < 0 || total < 1 || index >= total) {
-    throw new Error("Parte inválida.");
+  try {
+    assertUploadId(uploadId);
+    if (!Number.isInteger(index) || !Number.isInteger(total) || index < 0 || total < 1 || index >= total) {
+      return { ok: false as const, error: "Parte inválida." };
+    }
+    if (typeof chunk !== "string" || chunk.length > 4_000_000) return { ok: false as const, error: "Parte muito grande." };
+    const userId = await currentUserId();
+    await ensureBucket();
+    const admin = createAdminClient();
+    const res = await admin.storage.from(BUCKET).upload(`${uploadDir(userId, uploadId)}/${index}.txt`, chunk, {
+      upsert: true,
+      contentType: "text/plain",
+      cacheControl: "0",
+    });
+    if (res.error) return { ok: false as const, error: `Falha ao enviar parte ${index + 1}: ${res.error.message}` };
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: normalizeError(e) || "Falha ao enviar parte do upload." };
   }
-  if (typeof chunk !== "string" || chunk.length > 4_000_000) throw new Error("Parte muito grande.");
-  const userId = await currentUserId();
-  await ensureBucket();
-  const admin = createAdminClient();
-  const res = await admin.storage.from(BUCKET).upload(`${uploadDir(userId, uploadId)}/${index}.txt`, chunk, {
-    upsert: true,
-    contentType: "text/plain",
-    cacheControl: "0",
-  });
-  if (res.error) throw new Error(`Falha ao enviar parte ${index + 1}: ${res.error.message}`);
-  return { ok: true as const };
 }
 
 export async function finalizeGzipUpload(uploadId: string, target: UploadTarget, total: number, encoding: Encoding) {
-  assertUploadId(uploadId);
-  if (!Number.isInteger(total) || total < 1 || total > 500) throw new Error("Quantidade de partes inválida.");
-  if (target !== "state" && target !== "raw") throw new Error("Destino inválido.");
-  if (encoding !== "gzip" && encoding !== "json") throw new Error("Codificação inválida.");
-  const userId = await currentUserId();
-  await ensureBucket();
-  const admin = createAdminClient();
+  try {
+    assertUploadId(uploadId);
+    if (!Number.isInteger(total) || total < 1 || total > 500) return { ok: false as const, error: "Quantidade de partes inválida." };
+    if (target !== "state" && target !== "raw") return { ok: false as const, error: "Destino inválido." };
+    if (encoding !== "gzip" && encoding !== "json") return { ok: false as const, error: "Codificação inválida." };
+    const userId = await currentUserId();
+    await ensureBucket();
+    const admin = createAdminClient();
 
-  const parts: string[] = [];
-  for (let i = 0; i < total; i++) {
-    const dl = await admin.storage.from(BUCKET).download(`${uploadDir(userId, uploadId)}/${i}.txt`);
-    if (dl.error || !dl.data) throw new Error(`Falta a parte ${i + 1} do upload.`);
-    parts.push(await dl.data.text());
+    const parts: string[] = [];
+    for (let i = 0; i < total; i++) {
+      const dl = await admin.storage.from(BUCKET).download(`${uploadDir(userId, uploadId)}/${i}.txt`);
+      if (dl.error || !dl.data) return { ok: false as const, error: `Falta a parte ${i + 1} do upload.` };
+      parts.push(await dl.data.text());
+    }
+
+    const combined = parts.join("");
+    const value = encoding === "gzip"
+      ? JSON.parse(gunzipSync(Buffer.from(combined, "base64")).toString("utf8"))
+      : JSON.parse(combined);
+
+    if (target === "state") {
+      if (!isValidState(value)) return { ok: false as const, error: "Estado inválido." };
+      await writeState(userId, value);
+    } else {
+      if (!Array.isArray(value)) return { ok: false as const, error: "Lista de arquivos inválida." };
+      await storeRawImports(userId, value as RawImport[]);
+    }
+
+    const paths = Array.from({ length: total }, (_, i) => `${uploadDir(userId, uploadId)}/${i}.txt`);
+    await admin.storage.from(BUCKET).remove(paths);
+    return { ok: true as const };
+  } catch (e) {
+    return { ok: false as const, error: normalizeError(e) || "Falha ao finalizar upload." };
   }
-
-  const combined = parts.join("");
-  const value = encoding === "gzip"
-    ? JSON.parse(gunzipSync(Buffer.from(combined, "base64")).toString("utf8"))
-    : JSON.parse(combined);
-
-  if (target === "state") {
-    if (!isValidState(value)) throw new Error("Estado inválido.");
-    await writeState(userId, value);
-  } else {
-    if (!Array.isArray(value)) throw new Error("Lista de arquivos inválida.");
-    await storeRawImports(userId, value as RawImport[]);
-  }
-
-  const paths = Array.from({ length: total }, (_, i) => `${uploadDir(userId, uploadId)}/${i}.txt`);
-  await admin.storage.from(BUCKET).remove(paths);
-  return { ok: true as const };
 }
 
 // Mantido para compatibilidade com chamadas antigas (sem compressão).
