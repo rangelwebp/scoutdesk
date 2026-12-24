@@ -2,7 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 const BUCKET = "workspaces";
 const TABLE = "workspaces";
@@ -46,6 +46,14 @@ function decodePayload(payload: GzipPayload): unknown {
   throw new Error("Payload inválido.");
 }
 
+function isGzip(bytes: Uint8Array) {
+  return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+function gzipBase64(value: unknown): string {
+  return gzipSync(Buffer.from(JSON.stringify(value), "utf8")).toString("base64");
+}
+
 function normalizeError(e: unknown): string {
   if (e && typeof e === "object") {
     const x = e as any;
@@ -75,14 +83,21 @@ async function ensureBucket() {
   }
 }
 
-async function writeState(userId: string, state: unknown) {
+// Grava o workspace comprimido em gzip no Storage, reduzindo drasticamente o
+// tamanho do objeto único state.json (o limite do Supabase é por objeto, não por dia).
+// Aceita tanto o payload já gzipado do cliente quanto um estado plain (legado).
+async function writeState(userId: string, state: unknown, gzip?: string) {
   const admin = createAdminClient();
-  const upload = await admin.storage.from(BUCKET).upload(statePath(userId), JSON.stringify(state), {
+  const body = gzip ? Buffer.from(gzip, "base64") : JSON.stringify(state);
+  const upload = await admin.storage.from(BUCKET).upload(statePath(userId), body, {
     upsert: true,
-    contentType: "application/json",
+    contentType: gzip ? "application/gzip" : "application/json",
     cacheControl: "0",
   });
-  if (upload.error) throw new Error(`Falha ao salvar workspace: ${upload.error.message}`);
+  if (upload.error) {
+    const sizeMb = ((body instanceof Uint8Array ? body.byteLength : Buffer.byteLength(body)) / (1024 * 1024)).toFixed(2);
+    throw new Error(`Falha ao salvar workspace (${sizeMb} MB): ${upload.error.message}. Verifique o limite por objeto do bucket "workspaces" no Supabase Storage.`);
+  }
 }
 
 async function storeRawImports(userId: string, rawImports: RawImport[]) {
@@ -142,7 +157,9 @@ export async function getWorkspaceState() {
     await ensureBucket();
     const dl = await admin.storage.from(BUCKET).download(statePath(userId));
     if (!dl.error && dl.data) {
-      const parsed = JSON.parse(await dl.data.text());
+      const bytes = new Uint8Array(await dl.data.arrayBuffer());
+      const text = isGzip(bytes) ? gunzipSync(bytes).toString("utf8") : new TextDecoder().decode(bytes);
+      const parsed = JSON.parse(text);
       if (isValidState(parsed)) return parsed;
     }
   } catch (e) {
@@ -205,7 +222,7 @@ export async function putWorkspaceStateGzip(payload: GzipPayload) {
     if (!isValidState(state)) return { ok: false as const, error: "Estado inválido." };
     const userId = await currentUserId();
     await ensureBucket();
-    await writeState(userId, state);
+    await writeState(userId, state, payload.gzip || (payload.json ? gzipBase64(state) : undefined));
     return { ok: true as const };
   } catch (e) {
     return { ok: false as const, error: normalizeError(e) || "Falha ao salvar estado." };
@@ -271,7 +288,7 @@ export async function finalizeGzipUpload(uploadId: string, target: UploadTarget,
 
     if (target === "state") {
       if (!isValidState(value)) return { ok: false as const, error: "Estado inválido." };
-      await writeState(userId, value);
+      await writeState(userId, value, encoding === "gzip" ? combined : gzipBase64(value));
     } else {
       if (!Array.isArray(value)) return { ok: false as const, error: "Lista de arquivos inválida." };
       await storeRawImports(userId, value as RawImport[]);
@@ -290,7 +307,7 @@ export async function putWorkspaceState(state: unknown, rawImports?: RawImport[]
   if (!isValidState(state)) throw new Error("Estado inválido.");
   const userId = await currentUserId();
   await ensureBucket();
-  await writeState(userId, state);
+  await writeState(userId, state, gzipBase64(state));
   if (rawImports?.length) await storeRawImports(userId, rawImports);
   return { ok: true as const };
 }
