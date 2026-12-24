@@ -44,7 +44,9 @@ export function normalizeBundle(input: unknown): NormalizedBundle {
         const pCountry = countryOf(p.country), dobTs = num(p.dateOfBirthTimestamp);
         const existing = playerMap.get(playerId);
         const dob = dobTs ? new Date(dobTs * 1000).toISOString().slice(0, 10) : undefined;
-        playerMap.set(playerId, { id: playerId, name: str(p.name) || `Jogador ${playerId}`, shortName: str(p.shortName), slug: str(p.slug), country: pCountry, position: str(entry.position || p.position), dateOfBirth: dob, sofascoreId: str(p.sofascoreId) || playerId, manual: existing?.manual, ageOverride: existing?.ageOverride, notes: existing?.notes, updatedAt: existing?.updatedAt });
+        // p.sofascoreId é um handle social (ex.: "kez-bpj"), não o ID numérico do perfil.
+        // O ID de perfil do Sofascore é p.id (ex.: 814385), usado na URL do atleta.
+        playerMap.set(playerId, { id: playerId, name: str(p.name) || `Jogador ${playerId}`, shortName: str(p.shortName), slug: str(p.slug), country: pCountry, position: str(entry.position || p.position), dateOfBirth: dob, sofascoreId: playerId, manual: existing?.manual, ageOverride: existing?.ageOverride, notes: existing?.notes, updatedAt: existing?.updatedAt });
         appearances.push({ playerId, teamId, side, position: str(entry.position || p.position), starter: entry.substitute !== true, shirtNumber: entry.shirtNumber ?? entry.jerseyNumber ?? p.jerseyNumber, stats: obj(entry.statistics), country: pCountry, dateOfBirthTimestamp: dobTs, raw: entry });
       }
     }
@@ -235,4 +237,23 @@ export function metricNumber(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string") { const m = value.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/); if (m) return Number(m[0]); }
   return null;
+}
+
+const NUMERIC_ID = /^\d+$/;
+
+// URL pública do perfil: /pt/football/player/{slug}/{idNumérico}.
+// O slug vem da importação e não é inferido do nome editado manualmente.
+// O ID numérico é priorizado a partir de p.id; bases antigas podem ter
+// sofascoreId com o handle social (ex.: "kez-bpj"), que não é usado na URL.
+export function playerProfileUrl(p: Pick<Player, "id" | "slug" | "sofascoreId">): string {
+  const id = NUMERIC_ID.test(p.id) ? p.id : (p.sofascoreId && NUMERIC_ID.test(p.sofascoreId) ? p.sofascoreId : "");
+  return id && p.slug
+    ? `https://www.sofascore.com/pt/football/player/${encodeURIComponent(p.slug)}/${encodeURIComponent(id)}`
+    : "https://www.sofascore.com/";
+}
+
+export function clubProfileUrl(c: Pick<Club, "slug" | "sofascoreId">): string {
+  return c.sofascoreId && c.slug
+    ? `https://www.sofascore.com/team/football/${encodeURIComponent(c.slug)}/${encodeURIComponent(c.sofascoreId)}`
+    : "https://www.sofascore.com/";
 }

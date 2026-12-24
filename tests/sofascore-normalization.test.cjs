@@ -13,7 +13,7 @@ const loaded = new Module(sourcePath, module);
 loaded.filename = sourcePath;
 loaded.paths = Module._nodeModulePaths(path.dirname(sourcePath));
 loaded._compile(compiled, sourcePath);
-const { normalizeBundle, metricNumber } = loaded.exports;
+const { normalizeBundle, metricNumber, playerProfileUrl, clubProfileUrl } = loaded.exports;
 
 function sampleBundle() {
   const event = {
@@ -23,7 +23,7 @@ function sampleBundle() {
     homeTeam: { id: 11, name: "Clube A", slug: "clube-a", teamColors: { primary: "#ff0000", secondary: "#ffffff" } }, awayTeam: { id: 12, name: "Clube B", slug: "clube-b", teamColors: { primary: "#0000ff", secondary: "#ffcc00" } },
     homeScore: { current: 2 }, awayScore: { current: 1 }, status: { description: "Encerrado" },
   };
-  const player = { id: 1001, name: "Atleta Teste", slug: "atleta-teste", position: "M", country: { name: "Portugal", alpha2: "PT" }, dateOfBirthTimestamp: 915148800 };
+  const player = { id: 1001, name: "Atleta Teste", slug: "atleta-teste", sofascoreId: "kez-bpj", position: "M", country: { name: "Portugal", alpha2: "PT" }, dateOfBirthTimestamp: 915148800 };
   return {
     format: "sofascore-raw-round-export", formatVersion: 2,
     metadata: { tournamentId: 17101, seasonId: 98660, round: 12 },
@@ -71,4 +71,34 @@ test("mantém campos ausentes diferentes de zero real", () => {
   assert.equal(stats.goals, undefined);
   assert.equal(metricNumber(0), 0);
   assert.equal(metricNumber(undefined), null);
+});
+
+test("usa o ID numérico do atleta no perfil Sofascore, não o handle social", () => {
+  const result = normalizeBundle(sampleBundle());
+  const player = result.players[0];
+  assert.equal(player.id, "1001");
+  assert.equal(player.slug, "atleta-teste");
+  assert.equal(player.sofascoreId, "1001");
+  assert.equal(
+    playerProfileUrl(player),
+    "https://www.sofascore.com/pt/football/player/atleta-teste/1001",
+  );
+  // Nome editado manualmente não altera o slug nem o ID do link.
+  assert.equal(
+    playerProfileUrl({ ...player, name: "Nome corrigido manualmente" }),
+    "https://www.sofascore.com/pt/football/player/atleta-teste/1001",
+  );
+  // Bases antigas com handle social em sofascoreId continuam linkando pelo ID numérico.
+  assert.equal(
+    playerProfileUrl({ id: "814385", slug: "lucas-boye", sofascoreId: "kez-bpj" }),
+    "https://www.sofascore.com/pt/football/player/lucas-boye/814385",
+  );
+  assert.equal(
+    playerProfileUrl({ id: "manual:abc", slug: undefined, sofascoreId: undefined }),
+    "https://www.sofascore.com/",
+  );
+  assert.equal(
+    clubProfileUrl({ slug: "clube-a", sofascoreId: "11" }),
+    "https://www.sofascore.com/team/football/clube-a/11",
+  );
 });
