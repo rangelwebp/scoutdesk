@@ -125,6 +125,12 @@ O produto não deve depender de scraping direto nem de chamadas automáticas ao 
 
 ## Registros de versão
 
+### 1.2.2
+- Workspace v2 particionado no Supabase Storage: `meta.json` compartilhado + blocos fixos de 5 rodadas por liga/temporada (`matches/{liga}/{temporada}/r01-r05.json.gz`, ..., `sem-rodada.json.gz`), todos gzipados.
+- Migração automática de `state.json` v1 para v2 mantendo o v1 como backup; gravação incremental por hash de bloco e `meta.json` por último como commit; limpeza de órfãos na carga.
+- Arquivos originais em `raw/` também comprimidos em gzip, com leitura compatível com `.json` legado e conversão automática.
+- Link de perfil do atleta corrigido para o ID numérico (`/pt/football/player/{slug}/{id}`), com slug editável no cadastro e preservação do original ao alterar o nome.
+
 ### 1.2.1
 - “Nota da última rodada” é determinada pela maior rodada importada, não pela ordem dos arquivos nem pela última atuação individual do atleta.
 - Se o atleta não jogou ou não recebeu nota na rodada mais recente, exibir “—” em vez de copiar a nota de uma rodada anterior.

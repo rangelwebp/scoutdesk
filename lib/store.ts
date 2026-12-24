@@ -142,7 +142,7 @@ let saveChain: Promise<void> = Promise.resolve();
 
 export function saveState(state: ScoutState): Promise<void> {
   const snapshot = state;
-  // Serializa os saves: nunca dois uploads concorrentes para o mesmo state.json.
+  // Serializa os saves: nunca dois uploads concorrentes para meta.json/blocos.
   saveChain = saveChain.catch(() => {}).then(() => persistState(snapshot));
   return saveChain;
 }
